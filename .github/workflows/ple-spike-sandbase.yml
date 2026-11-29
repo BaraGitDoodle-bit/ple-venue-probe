@@ -1,0 +1,269 @@
+name: ple-spike-sandbase
+# PLE spike step 5 on GitHub Actions + Sandbase (DeepSeek V4.1 Flash, free).
+# ONE task only: frame-extension-method (same task as the Gonka, OpenRouter
+# and rig spikes, so the backend is the only variable; checks-graded, so no
+# LLM judge credentials are needed).
+# Prepared 30 Nov 2026; NOT run until the SANDBASE_API_KEY repo secret
+# exists. It CANNOT be set by any script: the key was pasted by Bara in chat
+# and used transiently only, and its value must never transit to GitHub
+# through an agent, so Bara pastes the key himself in the repo web UI
+# (Settings -> Secrets -> Actions, new repository secret SANDBASE_API_KEY).
+# HF_TOKEN is already set in this repo (24 Nov 2026).
+# Sandbase verified live 30 Nov 2026 ~00:28 WIB by transient probe (3/3 calls
+# HTTP 200, ~3 s): GET /v1/models lists the model; chat completions answer;
+# tool-call probe PASS (correct add(17, 25) call). The model emits reasoning
+# tokens before content, so the harness 32,000-token output default is kept.
+# UNVERIFIED about this gateway: whether it accepts the reasoning_effort and
+# max_completion_tokens parameters the plan-verify harness sends. The build
+# step below patches ONLY the copied serve.py with an assert-guarded fallback
+# (on a 400 naming either parameter, retry once without them, max_tokens
+# instead); the upstream ple clone is untouched. Free-tier limits, quota and
+# longevity are unverified; one-task run is the accepted risk.
+# No dockerd startup, no socket chmod, no nft fib patch: Docker works
+# natively on ubuntu-latest and FIB_OK was proven by the venue probe
+# (run 45320008404).
+on:
+  push:
+    paths:
+      - '.github/workflows/ple-spike-sandbase.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: ple-spike-sandbase
+  cancel-in-progress: false
+jobs:
+  spike:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fail fast if secrets are missing
+        env:
+          SANDBASE_API_KEY: ${{ secrets.SANDBASE_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$SANDBASE_API_KEY" ]; then echo "SANDBASE_API_KEY secret is missing or empty: Bara must paste the Sandbase key in the repo web UI (Settings -> Secrets -> Actions) before this workflow can run" >&2; exit 1; fi
+          if [ -z "$HF_TOKEN" ]; then echo "HF_TOKEN secret is missing or empty" >&2; exit 1; fi
+          echo "required secrets present (names only, values never printed)"
+
+      - name: System specs
+        run: |
+          date +%s > start-epoch.txt
+          echo "nproc: $(nproc)"
+          free -m
+          df -h / | tail -1
+          docker --version
+
+      - name: Set up uv + Python 3.12
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          uv python install 3.12
+          uv --version
+
+      - name: Clone ple @8320f04
+        run: |
+          git clone https://github.com/google-research/ple ple
+          cd ple && git checkout 8320f04 && git log --oneline -1
+
+      - name: Install Harbor 0.20.0
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          uv tool install harbor==0.20.0 --with websockets
+          harbor --version
+
+      - name: Build Sandbase entry (plan-verify-sandbase)
+        run: |
+          cp -r ple/sample_submissions/plan-verify entry-plan-verify-sandbase
+          python3 - <<'PY'
+          p = 'entry-plan-verify-sandbase/submission.yaml'
+          s = open(p).read()
+          assert 'name: plan-verify' in s
+          assert 'model_api: google-cloud/claude-opus-5-5' in s
+          s = s.replace('name: plan-verify', 'name: plan-verify-sandbase')
+          s = s.replace('model_api: google-cloud/claude-opus-5-5',
+                        'model_api: "openai-compatible/deepseek/deepseek-v4.1-flash:free"\nmodel_base_url: https://api.sandbase.ai/v1')
+          open(p, 'w').write(s)
+          print(open(p).read())
+          q = 'entry-plan-verify-sandbase/serve.py'
+          lines = open(q).read().split('\n')
+          client_line = 'client = openai.AsyncOpenAI(max_retries=5, timeout=1800)'
+          assert client_line in lines, 'client line missing'
+          ci = lines.index(client_line)
+          helper_lines = [
+              '',
+              '_FALLBACK_PARAMS = re.compile(r"reasoning_effort|max_completion_tokens", re.I)',
+              '',
+              '',
+              'async def create_completion(messages, tools, tool_choice, timeout):',
+              '  # Tolerate gateways that reject reasoning_effort or',
+              '  # max_completion_tokens: on a 400 naming either parameter,',
+              '  # retry once without them (max_tokens instead). Sandbase',
+              '  # accepts plain calls (probe 30 Nov 2026); whether it',
+              '  # accepts these two parameters is unverified.',
+              '  kwargs = {',
+              '      "model": MODEL,',
+              '      "messages": messages,',
+              '      "tools": tools,',
+              '      "tool_choice": tool_choice,',
+              '      "reasoning_effort": EFFORT,',
+              '      "max_completion_tokens": MAX_OUTPUT_TOKENS,',
+              '  }',
+              '  try:',
+              '    return await asyncio.wait_for(',
+              '        client.chat.completions.create(**kwargs), timeout',
+              '    )',
+              '  except openai.APIStatusError as exc:',
+              '    if exc.status_code != 400 or not _FALLBACK_PARAMS.search(str(exc)):',
+              '      raise',
+              '    kwargs.pop("reasoning_effort", None)',
+              '    kwargs.pop("max_completion_tokens", None)',
+              '    kwargs["max_tokens"] = MAX_OUTPUT_TOKENS',
+              '    return await asyncio.wait_for(',
+              '        client.chat.completions.create(**kwargs), timeout',
+              '    )',
+              '',
+              '',
+          ]
+          lines[ci + 1:ci + 1] = helper_lines
+          old_call = [
+              '    try:',
+              '      reply = await asyncio.wait_for(',
+              '          client.chat.completions.create(',
+              '              model=MODEL,',
+              '              messages=marked(messages),',
+              '              tools=tools,',
+              '              tool_choice="none" if wrap_up else "auto",',
+              '              reasoning_effort=EFFORT,',
+              '              max_completion_tokens=MAX_OUTPUT_TOKENS,',
+              '          ),',
+              '          timeout,',
+              '      )',
+          ]
+          ri = lines.index('              reasoning_effort=EFFORT,')
+          assert lines[ri - 7:ri + 5] == old_call, 'create-call block changed upstream'
+          new_call = [
+              '    try:',
+              '      reply = await create_completion(',
+              '          marked(messages),',
+              '          tools,',
+              '          "none" if wrap_up else "auto",',
+              '          timeout,',
+              '      )',
+          ]
+          lines[ri - 7:ri + 5] = new_call
+          open(q, 'w').write('\n'.join(lines))
+          print('serve.py patched: param-tolerance fallback helper inserted')
+          PY
+          cd entry-plan-verify-sandbase && git init -q && git add -A && git -c user.email=spike@local -c user.name=spike commit -qm 'plan-verify-sandbase' && git log --oneline -1
+
+      - name: Write local.env from secrets (key names only in log)
+        env:
+          SANDBASE_API_KEY: ${{ secrets.SANDBASE_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          umask 077
+          printf 'MODEL_API_KEY=%s\nHF_TOKEN=%s\n' "$SANDBASE_API_KEY" "$HF_TOKEN" > ple/local.env
+          chmod 600 ple/local.env
+          cut -d= -f1 ple/local.env
+
+      - name: kit validate
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          cd ple && uv run python -m kit validate ../entry-plan-verify-sandbase
+
+      - name: kit check (non-gating; model stage may fail on gateway params/rate limits)
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          cd ple && uv run python -m kit check ../entry-plan-verify-sandbase --env-file local.env --model-base-url https://api.sandbase.ai/v1 > ../kitcheck.log 2>&1 || echo "kit check exited non-zero (the build/files stages are what matter here)"
+          tail -n 60 ../kitcheck.log
+
+      - name: Eval — ONE task only (frame-extension-method)
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          cd ple && uv run python eval/run.py ../entry-plan-verify-sandbase --env-file local.env --model-base-url https://api.sandbase.ai/v1 --tasks frame-extension-method
+
+      - name: Write spike-result-sandbase.txt
+        if: always()
+        run: |
+          END=$(date +%s)
+          START=$(cat start-epoch.txt 2>/dev/null || echo "$END")
+          {
+            echo "# PLE spike result (GitHub Actions + Sandbase)"
+            echo "run: ${GITHUB_RUN_ID} attempt ${GITHUB_RUN_ATTEMPT}"
+            echo "job wall time (s): $((END - START))"
+            echo "model declared: openai-compatible/deepseek/deepseek-v4.1-flash:free"
+            echo "model_base_url: https://api.sandbase.ai/v1"
+            echo "task: frame-extension-method (checks-graded, one task only)"
+            echo "ple commit: 8320f04"
+          } > spike-result-sandbase.txt
+          python3 - <<'PY' >> spike-result-sandbase.txt
+          import glob, json, os
+          try:
+              fs = sorted(glob.glob('ple/runs/*/results.json'))
+              print('results.json files:', fs if fs else 'NONE')
+              for f in fs[-1:]:
+                  d = json.load(open(f))
+                  print('results file:', f)
+                  print('top-level keys:', sorted(d.keys()))
+                  trials = d.get('trials') or d.get('results') or []
+                  if isinstance(trials, dict):
+                      trials = list(trials.values())
+                  for t in trials if isinstance(trials, list) else []:
+                      if not isinstance(t, dict):
+                          continue
+                      print('trial:', {k: t.get(k) for k in ('task', 'task_id', 'name', 'score', 'status', 'duration_s', 'wall_time_s', 'attempts') if k in t})
+                  s = json.dumps(d)[:1500]
+                  print('results head:', s)
+          except Exception as e:
+              print('summarizer error:', type(e).__name__)
+          try:
+              cfs = sorted(glob.glob('ple/**/check.json', recursive=True))
+              print('check.json files:', cfs if cfs else 'NONE')
+              for f in cfs[-1:]:
+                  print('check head:', open(f).read()[:800])
+          except Exception as e:
+              print('check summarizer error:', type(e).__name__)
+          PY
+          echo "=== kitcheck.log tail ===" >> spike-result-sandbase.txt
+          tail -n 20 kitcheck.log >> spike-result-sandbase.txt 2>/dev/null || echo "(no kitcheck.log)" >> spike-result-sandbase.txt
+
+      - name: Fail if a secret value appears in upload paths (quiet scan)
+        id: secret-scan
+        if: always()
+        env:
+          SCAN_KEY: ${{ secrets.SANDBASE_API_KEY }}
+          SCAN_HF: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$SCAN_KEY" ] || [ -z "$SCAN_HF" ]; then echo "scan secret is empty; refusing to publish artifacts" >&2; exit 1; fi
+          leak=0
+          for p in ple/runs/ kitcheck.log spike-result-sandbase.txt; do
+            if [ -e "$p" ] && grep -rFq -- "$SCAN_KEY" "$p" 2>/dev/null; then leak=1; fi
+            if [ -e "$p" ] && grep -rFq -- "$SCAN_HF" "$p" 2>/dev/null; then leak=1; fi
+          done
+          if [ "$leak" -eq 1 ]; then echo "secret value found in upload paths; refusing to publish artifacts" >&2; exit 1; fi
+          echo "scan clean (names only, values never printed)"
+
+      - name: Commit spike-result-sandbase.txt back to main
+        if: ${{ always() && steps.secret-scan.outcome == 'success' }}
+        run: |
+          git config user.name "ple-spike"
+          git config user.email "ple-spike@local"
+          git checkout main 2>/dev/null || git checkout -b main
+          git add spike-result-sandbase.txt
+          git commit -m "spike result (sandbase) ${GITHUB_RUN_ID}" || echo "nothing to commit"
+          git push origin main || echo "push failed"
+
+      - name: Upload run artifacts
+        if: ${{ always() && steps.secret-scan.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: spike-run-sandbase-${{ github.run_id }}
+          path: |
+            ple/runs/
+            kitcheck.log
+            spike-result-sandbase.txt
+          if-no-files-found: warn
+          retention-days: 30
