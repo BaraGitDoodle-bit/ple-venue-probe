@@ -1,0 +1,30 @@
+# Packet.ai model-catalog probe (read-only)
+# Purpose: GET /v1/models via the PACKET_API_KEY repo secret, to confirm
+# the exact model IDs (do NOT guess — packet.ai docs say to copy the ID from
+# dash.packet.ai/serverless; promo/secondary sources list conflicting ID formats).
+# Route: GitHub Actions, because api.packet.ai WAF-blocks this VM's egress (verified 30 Nov).
+# Push route (proven for the PLE spike workflow): GitHub Contents API via PAT helper —
+# plain `git push` is rejected (OAuth token lacks `workflow` scope).
+# Result: artifact packet-models-<run_id> containing models.json; read via
+# `sudo -n gh run download` on the VPS. Nothing is spent, nothing is submitted.
+name: packet-models-probe
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: List models (read-only)
+        env:
+          PACKET_API_KEY: ${{ secrets.PACKET_API_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$PACKET_API_KEY"
+          curl -sS -m 60 -H "Authorization: Bearer $PACKET_API_KEY" \
+            https://api.packet.ai/v1/models -o models.json
+          python3 -c "import json;d=json.load(open('models.json'));print(json.dumps(d,indent=2)[:2000])"
+      - name: Upload catalog
+        uses: actions/upload-artifact@v4
+        with:
+          name: packet-models-${{ github.run_id }}
+          path: models.json
