@@ -1,22 +1,22 @@
 # PLE spike result (GitHub Actions + Sandbase)
-run: 46363192610 attempt 1
-job wall time (s): 19173
+run: 46409434595 attempt 1
+job wall time (s): 11091
 model declared: openai-compatible/deepseek/deepseek-v4.1-flash:free
 model_base_url: https://api.sandbase.ai/v1
 task: frame-extension-method (checks-graded, one task only)
 ple commit: 8320f04
-results.json files: ['ple/runs/plan-verify-sandbase-20261130-060324/results.json']
-results file: ple/runs/plan-verify-sandbase-20261130-060324/results.json
+results.json files: ['ple/runs/plan-verify-sandbase-20261130-113157/results.json']
+results file: ple/runs/plan-verify-sandbase-20261130-113157/results.json
 top-level keys: ['complete', 'date', 'judge_model', 'model', 'model_base_url', 'no_export', 'score', 'submission', 'submission_dir', 'tasks', 'tasks_repo', 'tasks_revision', 'unmeasured']
-results head: {"submission": "plan-verify-sandbase", "model": "openai-compatible/deepseek/deepseek-v4.1-flash:free", "score": 0.369, "complete": true, "unmeasured": [], "judge_model": "deepseek/deepseek-v4.1-flash:free", "date": "2026-11-30T11:18:48Z", "submission_dir": "/home/runner/work/ple-venue-probe/ple-venue-probe/entry-plan-verify-sandbase", "model_base_url": "https://api.sandbase.ai/v1", "no_export": false, "tasks_repo": "google/physical-engineerings-last-exam", "tasks_revision": "9ca4de831267dd81750f958c6c6c58df6407104b", "tasks": [{"id": "frame-extension-method", "score": 0.369, "reward": 0.369, "measured": true, "status": "ok", "kind": "ok", "seconds": 18822, "trial": "attempt1/jobs/dev/frame-extension-method__Ti3q834", "tokens": {"input": 18742408, "cache": 18363008, "output": 264729}, "graded_by": "", "artifact": "", "claimed": null}]}
+results head: {"submission": "plan-verify-sandbase", "model": "openai-compatible/deepseek/deepseek-v4.1-flash:free", "score": 0.375, "complete": true, "unmeasured": [], "judge_model": "deepseek/deepseek-v4.1-flash:free", "date": "2026-11-30T14:31:58Z", "submission_dir": "/home/runner/work/ple-venue-probe/ple-venue-probe/entry-plan-verify-sandbase", "model_base_url": "https://api.sandbase.ai/v1", "no_export": false, "tasks_repo": "google/physical-engineerings-last-exam", "tasks_revision": "9ca4de831267dd81750f958c6c6c58df6407104b", "tasks": [{"id": "frame-extension-method", "score": 0.375, "reward": 0.375, "measured": true, "status": "ok", "kind": "ok", "seconds": 10712, "trial": "attempt1/jobs/dev/frame-extension-method__jiWvigU", "tokens": {"input": 41252251, "cache": 40968320, "output": 430426}, "graded_by": "", "artifact": "", "claimed": null}]}
 check.json files: NONE
 === kitcheck.log tail ===
 [PASS] submission.yaml: plan-verify-sandbase: openai-compatible/deepseek/deepseek-v4.1-flash:free, egress api.sandbase.ai:443
 [PASS] files: 6 files
-[PASS] build: bundle 115 MiB, built in 27 s; image plebench-serve:22456e703e454c8a
-[PASS] model: deepseek/deepseek-v4.1-flash:free (openai-compatible) answered in 1.7 s through the egress proxy
-[PASS] listen: websocket accepted 2 s after start
-[PASS] smoke: hello.txt written, done in 39 s with 6 request(s), 11362 in / 2359 out tokens; final message 'done'
+[PASS] build: bundle 115 MiB, built in 23 s; image plebench-serve:c69be7f682273db9
+[PASS] model: deepseek/deepseek-v4.1-flash:free (openai-compatible) answered in 3.2 s through the egress proxy
+[PASS] listen: websocket accepted 1 s after start
+[PASS] smoke: hello.txt written, done in 54 s with 6 request(s), 9030 in / 2225 out tokens; final message 'done\n\nDeliverable: `/app/hello.txt` — exactly one line, `HEL'
 [WARN] mcp: /app/mcp.txt is right, but no request was an http request: the harness found it another way; held-out tasks can expose MCP servers like this one (docs/protocol.md)
 [WARN] artifacts: no artifacts/ yet: `uv run python eval/run.py /home/runner/work/ple-venue-probe/ple-venue-probe/entry-plan-verify-sandbase` writes it
 
